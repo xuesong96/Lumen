@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Panel visibility / mode transition chosen when a global wake shortcut fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotKeyPanelAction {
+    ShowNormal,
+    ShowClipboard,
+    Hide,
+    SwitchInPlaceToNormal,
+    SwitchInPlaceToClipboard,
+}
+
 /// Pure, cross-platform state controller behind the Win32 + WebView2 launcher host.
 pub struct HostCore {
     pub(super) engine: EngineHandle,
@@ -46,6 +56,8 @@ pub struct HostCore {
     pub(super) ime_composing: bool,
     pub(super) hotkey_status: HotKeyStatus,
     pub(super) hotkey_recording: bool,
+    pub(super) clipboard_hotkey_status: Option<HotKeyStatus>,
+    pub(super) clipboard_hotkey_recording: bool,
     pub(super) system_dark_mode: bool,
     pub(super) system_locale: String,
     pub(super) locale: String,
@@ -196,6 +208,14 @@ impl HostCore {
             shortcut: normalized_settings.hotkey.format_shortcut(),
             conflict: None,
         };
+        let clipboard_hotkey_status =
+            normalized_settings
+                .clipboard_hotkey
+                .map(|hk| HotKeyStatus {
+                    active: false,
+                    shortcut: hk.format_shortcut(),
+                    conflict: None,
+                });
         let resolved_locale = normalized_settings
             .locale
             .clone()
@@ -244,6 +264,8 @@ impl HostCore {
             ime_composing: false,
             hotkey_status,
             hotkey_recording: false,
+            clipboard_hotkey_status,
+            clipboard_hotkey_recording: false,
             system_dark_mode: dark_mode,
             system_locale: locale,
             locale: resolved_locale,
@@ -356,6 +378,79 @@ impl HostCore {
         self.hotkey_status = status;
     }
 
+    pub fn clipboard_hotkey_config(&self) -> Option<HotKeyConfig> {
+        self.settings.clipboard_hotkey
+    }
+
+    pub fn set_clipboard_hotkey_status(&mut self, status: Option<HotKeyStatus>) {
+        self.clipboard_hotkey_status = status;
+    }
+
+    pub fn is_explicit_clipboard_mode(&self) -> bool {
+        self.mode.as_deref() == Some("clipboard")
+    }
+
+    pub fn decide_primary_hotkey_action(&self, panel_visible: bool) -> HotKeyPanelAction {
+        if !panel_visible {
+            HotKeyPanelAction::ShowNormal
+        } else if self.is_clipboard_panel_mode() {
+            HotKeyPanelAction::SwitchInPlaceToNormal
+        } else {
+            HotKeyPanelAction::Hide
+        }
+    }
+
+    pub fn decide_clipboard_hotkey_action(&self, panel_visible: bool) -> HotKeyPanelAction {
+        if !panel_visible {
+            HotKeyPanelAction::ShowClipboard
+        } else if self.is_clipboard_panel_mode() {
+            HotKeyPanelAction::Hide
+        } else {
+            HotKeyPanelAction::SwitchInPlaceToClipboard
+        }
+    }
+
+    pub fn switch_panel_mode_in_place(&mut self, next_mode: Option<&str>) -> Vec<HostEffect> {
+        self.cancel_preview_hydration();
+        self.cancel_preview_render();
+        self.cancel_ai_prompt();
+        self.next_search_gen();
+
+        let mut effects = Vec::new();
+        if matches!(self.overlay, OverlayState::ContextMenu { .. }) {
+            effects.push(HostEffect::SendToUi(HostToUi::ContextMenuUpdate {
+                open: false,
+                items: Vec::new(),
+            }));
+        }
+        if self.floating_preview_open {
+            effects.push(HostEffect::HideFloatingPreview);
+        }
+
+        self.query.clear();
+        self.scope_stack.clear();
+        self.mode = next_mode.map(str::to_string);
+        self.selected_index = 0;
+        self.overlay = OverlayState::None;
+        self.context_items.clear();
+        self.preview_state = PreviewUiState::Hidden;
+        self.floating_preview_open = false;
+        self.floating_preview_state = PreviewUiState::Hidden;
+        self.ai_card_open = false;
+        self.script_card_open = false;
+        self.script_arg_prompt_open = false;
+        if next_mode == Some("clipboard") {
+            self.active_dialog = None;
+            self.quick_switch_folders.clear();
+        }
+
+        self.refresh_results();
+        self.pending_force_query_sync.store(true, Ordering::Release);
+        effects.push(self.state_update_effect());
+        effects.push(HostEffect::ResizePanel);
+        effects
+    }
+
     pub fn set_settings_window_visible(&mut self, visible: bool) {
         self.settings_window_visible = visible;
         self.engine.set_settings_visible(visible);
@@ -414,6 +509,20 @@ impl HostCore {
         let mut effects = self.persist_settings();
         effects.push(toast_error(conflict_toast));
         effects.push(self.state_update_effect());
+        self.push_settings_snapshot_into(&mut effects);
+        effects
+    }
+
+    pub fn handle_clipboard_hotkey_rebind_failed(
+        &mut self,
+        previous: Option<HotKeyConfig>,
+        status: Option<HotKeyStatus>,
+        conflict_toast: String,
+    ) -> Vec<HostEffect> {
+        self.settings_mut().clipboard_hotkey = previous;
+        self.clipboard_hotkey_status = status;
+        let mut effects = self.persist_settings();
+        effects.push(toast_error(conflict_toast));
         self.push_settings_snapshot_into(&mut effects);
         effects
     }
@@ -825,6 +934,15 @@ impl HostCore {
         foreground_hwnd: isize,
         immediate_context: Option<CapturedContext>,
     ) -> (u64, Vec<HostEffect>) {
+        self.prepare_for_instant_show_with_mode(foreground_hwnd, immediate_context, None)
+    }
+
+    pub fn prepare_for_instant_show_with_mode(
+        &mut self,
+        foreground_hwnd: isize,
+        immediate_context: Option<CapturedContext>,
+        initial_mode: Option<&str>,
+    ) -> (u64, Vec<HostEffect>) {
         self.show_generation = self.show_generation.wrapping_add(1).max(1);
         self.context_stripped_in_show = false;
         self.dialog_dismissed_in_show = false;
@@ -836,6 +954,14 @@ impl HostCore {
         self.script_card_open = false;
         self.active_dialog = None;
         self.quick_switch_folders.clear();
+        self.mode = initial_mode.map(str::to_string);
+        if initial_mode.is_some() {
+            self.query.clear();
+            self.scope_stack.clear();
+            self.selected_index = 0;
+            self.overlay = OverlayState::None;
+            self.context_items.clear();
+        }
         self.refresh_results_with_options(false, true);
         self.pending_force_query_sync.store(true, Ordering::Release);
         // `show_panel()` calls `reposition_and_resize_main()` before `execute_effects()`,
@@ -868,7 +994,10 @@ impl HostCore {
             self.captured_context = Some(Arc::new(ctx));
             changed = true;
         }
-        if !self.dialog_dismissed_in_show && active_dialog.is_some() {
+        if !self.dialog_dismissed_in_show
+            && !self.is_explicit_clipboard_mode()
+            && active_dialog.is_some()
+        {
             let merged =
                 merge_quick_switch_folders(&self.settings.quick_switch_folders, explorer_folders);
             if self.active_dialog != active_dialog || self.quick_switch_folders != merged {
@@ -881,6 +1010,7 @@ impl HostCore {
             !hits.is_empty()
                 && self.settings.show_recent_files
                 && self.active_dialog.is_none()
+                && !self.is_clipboard_panel_mode()
                 && self.query.trim().is_empty()
                 && self.scope_stack.is_empty()
         });
@@ -955,9 +1085,10 @@ impl HostCore {
 
     /// Computes logical `(width, height)` for the current launcher panel state.
     pub fn is_clipboard_panel_mode(&self) -> bool {
-        self.active_dialog.is_none()
-            && (self.mode.as_deref() == Some("clipboard")
-                || (self.scope_stack.is_empty() && clipboard_command_tail(&self.query).is_some()))
+        self.is_explicit_clipboard_mode()
+            || (self.active_dialog.is_none()
+                && self.scope_stack.is_empty()
+                && clipboard_command_tail(&self.query).is_some())
     }
 
     pub fn should_show_onboarding(&self) -> bool {
@@ -1018,25 +1149,27 @@ impl HostCore {
         }
         let showing_pinned_snippets = empty_query
             && self.active_dialog.is_none()
+            && !self.is_clipboard_panel_mode()
             && !self.ai_card_open
             && !self.script_card_open
             && !self.snippets.pinned_views().is_empty();
         if showing_pinned_snippets {
             h += 36;
         }
-        if self.is_clipboard_panel_mode()
-            && !self.results.is_empty()
-            && matches!(self.overlay, OverlayState::None)
-        {
-            w = w.max(760);
-            let cb_min_h = shell_chrome
-                + if self.captured_context.is_some() {
-                    32
-                } else {
-                    0
-                }
-                + 340;
-            h = h.max(cb_min_h);
+        if self.is_clipboard_panel_mode() && matches!(self.overlay, OverlayState::None) {
+            let ctx_h = if self.captured_context.is_some() {
+                32
+            } else {
+                0
+            };
+            if !self.results.is_empty() {
+                w = w.max(760);
+                let cb_min_h = shell_chrome + ctx_h + 340;
+                h = h.max(cb_min_h);
+            } else {
+                let cb_empty_min_h = shell_chrome + ctx_h + 188;
+                h = h.max(cb_empty_min_h);
+            }
         }
         if self.script_arg_prompt_open {
             h = h.max(
@@ -1131,18 +1264,16 @@ impl HostCore {
     fn resolve_panel_mode_and_clipboard_items(
         &self,
     ) -> (&'static str, Vec<crate::protocol::ClipboardItemView>) {
-        let clipboard_tail = if self.active_dialog.is_none() {
-            if self.mode.as_deref() == Some("clipboard") {
-                Some(self.query.trim())
-            } else if self.scope_stack.is_empty() {
-                clipboard_command_tail(&self.query)
-            } else {
-                None
-            }
+        let clipboard_tail = if self.is_explicit_clipboard_mode() {
+            Some(self.query.trim())
+        } else if self.active_dialog.is_none() && self.scope_stack.is_empty() {
+            clipboard_command_tail(&self.query)
         } else {
             None
         };
-        let panel_mode = if self.active_dialog.is_some() {
+        let panel_mode = if self.is_explicit_clipboard_mode() {
+            "clipboard"
+        } else if self.active_dialog.is_some() {
             "quick_switch"
         } else if clipboard_tail.is_some() {
             "clipboard"
@@ -1197,6 +1328,7 @@ impl HostCore {
             panel_mode: panel_mode.to_string(),
             show_onboarding: self.should_show_onboarding(),
             clipboard_items,
+            explicit_mode: self.mode.clone(),
             query_gen: self.client_query_gen,
             results_gen: self.results_gen,
             force_query_sync: false,
@@ -1230,8 +1362,10 @@ impl HostCore {
             captured_context: self.captured_context.as_ref().map(|c| c.to_view(is_zh)),
             pinned_snippets: self.snippets.pinned_views(),
             theme_mode: self.settings.theme_mode.clone(),
+            clipboard_enabled: self.settings.clipboard_enabled,
             clipboard_items,
             clipboard_migration_pending: self.settings.clipboard_migration_pending,
+            explicit_mode: self.mode.clone(),
             backdrop_active: self.backdrop_active,
             show_onboarding: self.should_show_onboarding(),
             query_gen: self.client_query_gen,
@@ -1338,6 +1472,13 @@ impl HostCore {
             hotkey_modifiers: self.settings.hotkey.modifiers,
             hotkey_vk: self.settings.hotkey.vk,
             hotkey_recording: self.hotkey_recording,
+            clipboard_hotkey_status: self
+                .clipboard_hotkey_status
+                .as_ref()
+                .map(HotKeyStatusView::from),
+            clipboard_hotkey_modifiers: self.settings.clipboard_hotkey.map(|hk| hk.modifiers),
+            clipboard_hotkey_vk: self.settings.clipboard_hotkey.map(|hk| hk.vk),
+            clipboard_hotkey_recording: self.clipboard_hotkey_recording,
             folder_aliases: self
                 .settings
                 .folder_aliases
@@ -1418,6 +1559,9 @@ impl HostCore {
     }
 
     pub(super) fn file_dialog_banner(&self) -> Option<FileDialogBanner> {
+        if self.is_explicit_clipboard_mode() {
+            return None;
+        }
         self.active_dialog.as_ref().map(|dialog| FileDialogBanner {
             app_name: dialog.app_name.clone(),
             kind: match dialog.kind {

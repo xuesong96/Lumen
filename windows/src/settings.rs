@@ -148,6 +148,10 @@ fn default_clipboard_limit() -> usize {
     DEFAULT_CLIPBOARD_LIMIT
 }
 
+fn default_clipboard_hotkey() -> Option<HotKeyConfig> {
+    Some(HotKeyConfig::default_clipboard())
+}
+
 fn default_translation_target_lang() -> String {
     "zh-CN".to_string()
 }
@@ -241,6 +245,8 @@ pub struct WinSettings {
     pub folder_aliases: BTreeMap<String, PathBuf>,
     pub quick_switch_folders: Vec<QuickSwitchFolder>,
     pub hotkey: HotKeyConfig,
+    #[serde(default = "default_clipboard_hotkey")]
+    pub clipboard_hotkey: Option<HotKeyConfig>,
     pub locale: Option<String>,
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
@@ -313,6 +319,7 @@ impl Default for WinSettings {
             folder_aliases: BTreeMap::new(),
             quick_switch_folders: Vec::new(),
             hotkey: HotKeyConfig::default(),
+            clipboard_hotkey: default_clipboard_hotkey(),
             locale: None,
             theme_mode: default_theme_mode(),
             clipboard_enabled: false,
@@ -399,6 +406,18 @@ impl WinSettings {
 
     /// Clamps and normalizes bounded configuration fields in place.
     pub fn normalize(&mut self) {
+        self.hotkey.modifiers &= 0x000F;
+        if let Some(raw_cb) = self.clipboard_hotkey {
+            let clean_cb = HotKeyConfig {
+                modifiers: raw_cb.modifiers & 0x000F,
+                vk: raw_cb.vk,
+            };
+            if clean_cb.is_valid_secondary() && clean_cb != self.hotkey {
+                self.clipboard_hotkey = Some(clean_cb);
+            } else {
+                self.clipboard_hotkey = None;
+            }
+        }
         self.clipboard_limit = clamp_clipboard_limit(self.clipboard_limit);
         self.theme_mode = normalize_theme_mode(&self.theme_mode).to_string();
         let trimmed_lang = self.translation_target_lang.trim();
@@ -1733,6 +1752,33 @@ mod tests {
         assert!(!portable_migrated.clipboard_enabled);
         assert!(portable_migrated.clipboard_default_migrated);
         assert!(portable_migrated.clipboard_migration_pending);
+
+        // 5. Clipboard hotkey defaults to Alt+V, supports explicit null (disabled), and clears if colliding with primary hotkey.
+        assert_eq!(
+            portable_fresh.clipboard_hotkey,
+            Some(HotKeyConfig::default_clipboard())
+        );
+        let disabled_cb_path = dir.join("disabled-cb-hotkey.json");
+        let mut disabled_cb = WinSettings {
+            clipboard_hotkey: None,
+            ..WinSettings::default()
+        };
+        disabled_cb.save(&disabled_cb_path).unwrap();
+        let reloaded_disabled = WinSettings::load(&disabled_cb_path).unwrap();
+        assert_eq!(reloaded_disabled.clipboard_hotkey, None);
+
+        let colliding_path = dir.join("colliding-cb-hotkey.json");
+        fs::write(
+            &colliding_path,
+            r#"{"hotkey":{"modifiers":1,"vk":86}}"#,
+        )
+        .unwrap();
+        let reloaded_colliding = WinSettings::load(&colliding_path).unwrap();
+        assert_eq!(
+            reloaded_colliding.hotkey,
+            HotKeyConfig::default_clipboard()
+        );
+        assert_eq!(reloaded_colliding.clipboard_hotkey, None);
 
         let _ = fs::remove_dir_all(&dir);
     }

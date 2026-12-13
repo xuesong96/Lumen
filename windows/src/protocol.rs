@@ -90,6 +90,17 @@ pub enum UiToHost {
     SetHotKeyRecording {
         active: bool,
     },
+    #[serde(rename = "set_clipboard_hotkey")]
+    SetClipboardHotKey {
+        modifiers: u32,
+        vk: u32,
+    },
+    #[serde(rename = "clear_clipboard_hotkey")]
+    ClearClipboardHotKey,
+    #[serde(rename = "set_clipboard_hotkey_recording")]
+    SetClipboardHotKeyRecording {
+        active: bool,
+    },
     ImeComposition {
         active: bool,
     },
@@ -419,9 +430,13 @@ pub enum HostToUi {
         #[serde(default)]
         theme_mode: String,
         #[serde(default)]
+        clipboard_enabled: bool,
+        #[serde(default)]
         clipboard_items: Vec<ClipboardItemView>,
         #[serde(default)]
         clipboard_migration_pending: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit_mode: Option<String>,
         #[serde(default)]
         backdrop_active: bool,
         #[serde(default)]
@@ -447,6 +462,8 @@ pub enum HostToUi {
         show_onboarding: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clipboard_items: Vec<ClipboardItemView>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit_mode: Option<String>,
         #[serde(default)]
         query_gen: u64,
         #[serde(default)]
@@ -1066,6 +1083,14 @@ pub struct SettingsSnapshot {
     pub hotkey_vk: u32,
     #[serde(default)]
     pub hotkey_recording: bool,
+    #[serde(default)]
+    pub clipboard_hotkey_status: Option<HotKeyStatusView>,
+    #[serde(default)]
+    pub clipboard_hotkey_modifiers: Option<u32>,
+    #[serde(default)]
+    pub clipboard_hotkey_vk: Option<u32>,
+    #[serde(default)]
+    pub clipboard_hotkey_recording: bool,
     pub folder_aliases: BTreeMap<String, String>,
     pub quick_switch_folders: Vec<QuickSwitchFolder>,
     pub clipboard_enabled: bool,
@@ -1140,6 +1165,10 @@ impl Default for SettingsSnapshot {
             hotkey_modifiers: 0,
             hotkey_vk: 0,
             hotkey_recording: false,
+            clipboard_hotkey_status: None,
+            clipboard_hotkey_modifiers: None,
+            clipboard_hotkey_vk: None,
+            clipboard_hotkey_recording: false,
             folder_aliases: BTreeMap::new(),
             quick_switch_folders: Vec::new(),
             clipboard_enabled: false,
@@ -1367,6 +1396,12 @@ mod tests {
                 vk: 0x20,
             },
             UiToHost::SetHotKeyRecording { active: true },
+            UiToHost::SetClipboardHotKey {
+                modifiers: 0x0001,
+                vk: b'V' as u32,
+            },
+            UiToHost::ClearClipboardHotKey,
+            UiToHost::SetClipboardHotKeyRecording { active: true },
             UiToHost::ImeComposition { active: true },
             UiToHost::PreviewSheetSelect { index: 1 },
             UiToHost::HydrateAndPreview {
@@ -1661,8 +1696,10 @@ mod tests {
             captured_context: Some(captured_context),
             pinned_snippets: vec![snippet.clone()],
             theme_mode: "dark".to_string(),
+            clipboard_enabled: false,
             clipboard_items: Vec::new(),
             clipboard_migration_pending: false,
+            explicit_mode: None,
             backdrop_active: false,
             show_onboarding: false,
             query_gen: 7,
@@ -1729,6 +1766,14 @@ mod tests {
             hotkey_modifiers: 0x0001,
             hotkey_vk: 0x20,
             hotkey_recording: false,
+            clipboard_hotkey_status: Some(HotKeyStatusView {
+                active: true,
+                shortcut: "Alt+V".to_string(),
+                conflict: None,
+            }),
+            clipboard_hotkey_modifiers: Some(0x0001),
+            clipboard_hotkey_vk: Some(b'V' as u32),
+            clipboard_hotkey_recording: false,
             folder_aliases: BTreeMap::from([(
                 "docs".to_string(),
                 r"C:\Users\alice\Documents".to_string(),
@@ -2331,6 +2376,9 @@ mod tests {
                 UiToHost::RemoveFolderAlias { .. } => "remove_folder_alias",
                 UiToHost::SetHotKey { .. } => "set_hotkey",
                 UiToHost::SetHotKeyRecording { .. } => "set_hotkey_recording",
+                UiToHost::SetClipboardHotKey { .. } => "set_clipboard_hotkey",
+                UiToHost::ClearClipboardHotKey => "clear_clipboard_hotkey",
+                UiToHost::SetClipboardHotKeyRecording { .. } => "set_clipboard_hotkey_recording",
                 UiToHost::ImeComposition { .. } => "ime_composition",
                 UiToHost::PreviewSheetSelect { .. } => "preview_sheet_select",
                 UiToHost::PreviewPdfPage { .. } => "preview_pdf_page",
@@ -2454,6 +2502,12 @@ mod tests {
                 vk: 0x20,
             },
             UiToHost::SetHotKeyRecording { active: true },
+            UiToHost::SetClipboardHotKey {
+                modifiers: 0x0001,
+                vk: b'V' as u32,
+            },
+            UiToHost::ClearClipboardHotKey,
+            UiToHost::SetClipboardHotKeyRecording { active: true },
             UiToHost::TestLocalOpenAiEmbedding {
                 url: "http://127.0.0.1:11434".to_string(),
                 model: "nomic".to_string(),
@@ -2474,6 +2528,7 @@ mod tests {
                 panel_mode: "search".to_string(),
                 show_onboarding: false,
                 clipboard_items: vec![],
+                explicit_mode: None,
                 query_gen: 1,
                 results_gen: 2,
                 force_query_sync: false,
@@ -2526,6 +2581,9 @@ mod tests {
             "remove_folder_alias",
             "set_hotkey",
             "set_hotkey_recording",
+            "set_clipboard_hotkey",
+            "clear_clipboard_hotkey",
+            "set_clipboard_hotkey_recording",
             "ime_composition",
             "preview_sheet_select",
             "preview_pdf_page",

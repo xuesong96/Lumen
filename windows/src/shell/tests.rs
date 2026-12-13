@@ -4888,3 +4888,174 @@ fn instant_show_skips_duplicate_resize_and_async_search_shares_cow_arcs() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn clipboard_hotkey_mode_switching_and_one_click_enable_flow() {
+    let root =
+        std::env::temp_dir().join(format!("lumen-win-cb-hotkey-flow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let mut core = make_host_core(&root);
+    let _ = core
+        .clipboard
+        .record_text_with_source("invoice-2026-q4", 1_700_000_100, Some("Notepad"))
+        .unwrap();
+    let _ = core
+        .clipboard
+        .record_text_with_source("other-note", 1_700_000_200, Some("Code"))
+        .unwrap();
+
+    // 1. Default clipboard hotkey is Alt+V and exposed in SettingsSnapshot.
+    let snap0 = core.settings_snapshot();
+    assert_eq!(snap0.clipboard_hotkey_modifiers, Some(0x0001));
+    assert_eq!(snap0.clipboard_hotkey_vk, Some(b'V' as u32));
+    assert_eq!(
+        snap0
+            .clipboard_hotkey_status
+            .as_ref()
+            .map(|s| s.shortcut.as_str()),
+        Some("Alt+V")
+    );
+
+    // 2. Rejects standalone Win key and collision with primary wake shortcut (Alt+Space); supports rebind & clear.
+    let reject_win = core.handle_ui_message(UiToHost::SetClipboardHotKey {
+        modifiers: 0,
+        vk: crate::hotkey::VK_LWIN,
+    });
+    assert!(
+        !reject_win
+            .iter()
+            .any(|e| matches!(e, HostEffect::RebindClipboardHotKey(_)))
+    );
+
+    let reject_dup = core.handle_ui_message(UiToHost::SetClipboardHotKey {
+        modifiers: 0x0001,
+        vk: 0x20,
+    });
+    assert!(
+        !reject_dup
+            .iter()
+            .any(|e| matches!(e, HostEffect::RebindClipboardHotKey(_)))
+    );
+
+    let clear_effs = core.handle_ui_message(UiToHost::ClearClipboardHotKey);
+    assert_eq!(core.clipboard_hotkey_config(), None);
+    assert!(
+        clear_effs
+            .iter()
+            .any(|e| matches!(e, HostEffect::RebindClipboardHotKey(None)))
+    );
+
+    let rebind_effs = core.handle_ui_message(UiToHost::SetClipboardHotKey {
+        modifiers: 0x0001,
+        vk: b'V' as u32,
+    });
+    assert_eq!(
+        core.clipboard_hotkey_config(),
+        Some(HotKeyConfig::default_clipboard())
+    );
+    assert!(rebind_effs.iter().any(|e| matches!(
+        e,
+        HostEffect::RebindClipboardHotKey(Some(cfg))
+            if *cfg == HotKeyConfig::default_clipboard()
+    )));
+
+    // 3. Waking with Alt+V while clipboard_enabled=false enters explicit clipboard mode with empty query
+    //    and protects against Quick Switch file-dialog override.
+    assert_eq!(
+        core.decide_clipboard_hotkey_action(false),
+        HotKeyPanelAction::ShowClipboard
+    );
+    let (show_gen, show_effs) =
+        core.prepare_for_instant_show_with_mode(0x1234, None, Some("clipboard"));
+    assert!(core.is_explicit_clipboard_mode());
+    assert!(core.is_clipboard_panel_mode());
+    assert!(core.results.is_empty());
+    assert!(show_effs.iter().any(|e| matches!(
+        e,
+        HostEffect::SendToUi(HostToUi::StateUpdate {
+            panel_mode,
+            explicit_mode,
+            clipboard_enabled: false,
+            query,
+            ..
+        }) if panel_mode == "clipboard"
+            && explicit_mode.as_deref() == Some("clipboard")
+            && query.is_empty()
+    )));
+
+    let fake_dialog = DialogContext {
+        hwnd: 0x1234,
+        app_name: "Notepad".to_string(),
+        kind: DialogKind::Save,
+    };
+    let probe_effs = core.apply_async_show_probe(show_gen, None, Some(fake_dialog), Vec::new(), None);
+    assert!(
+        probe_effs.is_empty() && core.active_dialog.is_none(),
+        "explicit clipboard mode must not be hijacked by Quick Switch dialog probe"
+    );
+
+    // 4. One-click enable from the empty-state CTA turns on clipboard history and populates items immediately.
+    let enable_effs = core.handle_ui_message(UiToHost::ClipboardAction {
+        action: "enable".to_string(),
+        id: None,
+    });
+    assert!(core.settings().clipboard_enabled);
+    assert_eq!(core.results.len(), 2);
+    assert!(
+        enable_effs
+            .iter()
+            .any(|e| matches!(e, HostEffect::ResizePanel))
+    );
+
+    // 5. Filtering without `cb ` prefix keeps clipboard mode and never schedules Lane 2 file search.
+    let filter_effs = core.handle_ui_message(UiToHost::QueryChanged {
+        query: "invoice".to_string(),
+        scope_stack: Vec::new(),
+        mode: Some("clipboard".to_string()),
+        query_gen: 1,
+    });
+    assert!(
+        !filter_effs
+            .iter()
+            .any(|e| matches!(e, HostEffect::ScheduleAsyncSearch { .. })),
+        "clipboard mode filtering must not trigger Lane 2 file search"
+    );
+    assert_eq!(core.results.len(), 1);
+    assert!(core.results[0].title.contains("invoice-2026-q4"));
+
+    // 6. Same-mode hotkey hides; cross-mode hotkeys switch seamlessly in place.
+    assert_eq!(
+        core.decide_clipboard_hotkey_action(true),
+        HotKeyPanelAction::Hide
+    );
+    assert_eq!(
+        core.decide_primary_hotkey_action(true),
+        HotKeyPanelAction::SwitchInPlaceToNormal
+    );
+
+    let to_normal = core.switch_panel_mode_in_place(None);
+    assert!(!core.is_clipboard_panel_mode());
+    assert!(core.query.is_empty());
+    assert!(
+        to_normal
+            .iter()
+            .any(|e| matches!(e, HostEffect::ResizePanel))
+    );
+    assert_eq!(
+        core.decide_primary_hotkey_action(true),
+        HotKeyPanelAction::Hide
+    );
+    assert_eq!(
+        core.decide_clipboard_hotkey_action(true),
+        HotKeyPanelAction::SwitchInPlaceToClipboard
+    );
+
+    let to_cb = core.switch_panel_mode_in_place(Some("clipboard"));
+    assert!(core.is_explicit_clipboard_mode());
+    assert_eq!(core.results.len(), 2);
+    assert!(to_cb.iter().any(|e| matches!(e, HostEffect::ResizePanel)));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -17,7 +17,7 @@ mod tests;
 #[cfg(windows)]
 mod workers;
 
-pub use state::HostCore;
+pub use state::{HostCore, HotKeyPanelAction};
 
 #[allow(unused_imports)]
 use crate::actions::{
@@ -206,6 +206,8 @@ pub enum HostEffect {
     HideFloatingPreview,
     RebindHotKey(HotKeyConfig),
     SetHotKeyRecording(bool),
+    RebindClipboardHotKey(Option<HotKeyConfig>),
+    SetClipboardHotKeyRecording(bool),
     SyncQuickLookHook(bool),
     PerformShellAction {
         action_id: String,

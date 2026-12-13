@@ -197,6 +197,9 @@ export type UiToHost =
   | { type: "remove_folder_alias"; alias: string }
   | { type: "set_hotkey"; modifiers: number; vk: number }
   | { type: "set_hotkey_recording"; active: boolean }
+  | { type: "set_clipboard_hotkey"; modifiers: number; vk: number }
+  | { type: "clear_clipboard_hotkey" }
+  | { type: "set_clipboard_hotkey_recording"; active: boolean }
   | { type: "ime_composition"; active: boolean }
   | { type: "preview_sheet_select"; index: number }
   | { type: "preview_pdf_page"; page: number }
@@ -335,8 +338,10 @@ export type HostToUi =
       captured_context?: CapturedContextView | null;
       pinned_snippets?: SnippetItemView[];
       theme_mode?: string;
+      clipboard_enabled?: boolean;
       clipboard_items?: ClipboardItemView[];
       clipboard_migration_pending?: boolean;
+      explicit_mode?: string | null;
       backdrop_active?: boolean;
       show_onboarding?: boolean;
       query_gen?: number;
@@ -352,6 +357,7 @@ export type HostToUi =
       panel_mode: string;
       show_onboarding?: boolean;
       clipboard_items?: ClipboardItemView[];
+      explicit_mode?: string | null;
       query_gen?: number;
       results_gen?: number;
       force_query_sync?: boolean;

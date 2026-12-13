@@ -159,7 +159,16 @@ impl HostCore {
                     };
                     return vec![toast_error(msg), self.settings_snapshot_effect()];
                 }
+                if self.settings.clipboard_hotkey == Some(candidate) {
+                    let msg = if self.is_zh() {
+                        "该快捷键已用于剪贴板历史，请先更改或清除剪贴板快捷键"
+                    } else {
+                        "This shortcut is already assigned to Clipboard History"
+                    };
+                    return vec![toast_error(msg), self.settings_snapshot_effect()];
+                }
                 self.hotkey_recording = false;
+                self.clipboard_hotkey_recording = false;
                 self.settings_mut().hotkey = candidate;
                 self.hotkey_status = HotKeyStatus {
                     active: false,
@@ -175,8 +184,68 @@ impl HostCore {
                 if self.hotkey_recording == active {
                     return Vec::new();
                 }
+                if active {
+                    self.clipboard_hotkey_recording = false;
+                }
                 self.hotkey_recording = active;
                 vec![HostEffect::SetHotKeyRecording(active)]
+            }
+            UiToHost::SetClipboardHotKey { modifiers, vk } => {
+                let clean_mods = modifiers & 0x000F;
+                let candidate = HotKeyConfig {
+                    modifiers: clean_mods,
+                    vk,
+                };
+                if !candidate.is_valid_secondary() {
+                    let msg = if self.is_zh() {
+                        "剪贴板快捷键无效，请使用带 Ctrl / Alt / Shift / Win 的组合键或功能键（单按 Win 键仅支持主呼出快捷键）"
+                    } else {
+                        "Invalid clipboard shortcut: use a modifier combo or F-key (standalone Win key is reserved for global wake)"
+                    };
+                    return vec![toast_error(msg), self.settings_snapshot_effect()];
+                }
+                if candidate == self.settings.hotkey {
+                    let msg = if self.is_zh() {
+                        "剪贴板快捷键不能与全局呼出快捷键相同"
+                    } else {
+                        "Clipboard shortcut cannot match the global wake shortcut"
+                    };
+                    return vec![toast_error(msg), self.settings_snapshot_effect()];
+                }
+                self.clipboard_hotkey_recording = false;
+                self.hotkey_recording = false;
+                self.settings_mut().clipboard_hotkey = Some(candidate);
+                self.clipboard_hotkey_status = Some(HotKeyStatus {
+                    active: false,
+                    shortcut: candidate.format_shortcut(),
+                    conflict: None,
+                });
+                let mut effects = self.persist_settings();
+                effects.push(self.settings_snapshot_effect());
+                effects.push(HostEffect::RebindClipboardHotKey(Some(candidate)));
+                effects
+            }
+            UiToHost::ClearClipboardHotKey => {
+                self.clipboard_hotkey_recording = false;
+                self.settings_mut().clipboard_hotkey = None;
+                self.clipboard_hotkey_status = None;
+                let mut effects = self.persist_settings();
+                effects.push(self.settings_snapshot_effect());
+                effects.push(HostEffect::RebindClipboardHotKey(None));
+                effects
+            }
+            UiToHost::SetClipboardHotKeyRecording { active } => {
+                if self.clipboard_hotkey_recording == active {
+                    return Vec::new();
+                }
+                let mut effects = Vec::new();
+                if active && self.hotkey_recording {
+                    self.hotkey_recording = false;
+                    effects.push(HostEffect::SetHotKeyRecording(false));
+                }
+                self.clipboard_hotkey_recording = active;
+                effects.push(HostEffect::SetClipboardHotKeyRecording(active));
+                effects
             }
             UiToHost::ImeComposition { active } => {
                 self.ime_composing = active;

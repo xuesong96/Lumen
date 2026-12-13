@@ -6,6 +6,7 @@ pub const CMD_TRAY_QUIT: u16 = 1003;
 pub const CMD_TRAY_SETTINGS: u16 = 1004;
 pub const CMD_TRAY_TRANSLATE: u16 = 1005;
 pub const CMD_TRAY_CHECK_UPDATES: u16 = 1006;
+pub const CMD_TRAY_CLIPBOARD: u16 = 1007;
 
 /// Dynamic status and update state rendered into the system tray context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +395,11 @@ fn build_tray_menu_items(state: &TrayMenuState) -> Vec<TrayMenuEntry> {
             enabled: true,
         },
         TrayMenuEntry::Item {
+            id: CMD_TRAY_CLIPBOARD,
+            label: format!("{}…", t("剪贴板历史", "Clipboard History")),
+            enabled: true,
+        },
+        TrayMenuEntry::Item {
             id: CMD_TRAY_TRANSLATE,
             label: t("翻译…", "Translate…"),
             enabled: true,
@@ -444,6 +450,7 @@ mod tests {
         assert_eq!(CMD_TRAY_SETTINGS, 1004);
         assert_eq!(CMD_TRAY_TRANSLATE, 1005);
         assert_eq!(CMD_TRAY_CHECK_UPDATES, 1006);
+        assert_eq!(CMD_TRAY_CLIPBOARD, 1007);
         assert_eq!(
             tray_menu_labels(true),
             ["显示 Lumen", "设置…", "立即重建索引", "退出"]
@@ -481,6 +488,11 @@ mod tests {
                 TrayMenuEntry::Item {
                     id: CMD_TRAY_SHOW,
                     label: "显示 Lumen".to_string(),
+                    enabled: true,
+                },
+                TrayMenuEntry::Item {
+                    id: CMD_TRAY_CLIPBOARD,
+                    label: "剪贴板历史…".to_string(),
                     enabled: true,
                 },
                 TrayMenuEntry::Item {
@@ -532,6 +544,11 @@ mod tests {
                 TrayMenuEntry::Item {
                     id: CMD_TRAY_SHOW,
                     label: "Open Lumen".to_string(),
+                    enabled: true,
+                },
+                TrayMenuEntry::Item {
+                    id: CMD_TRAY_CLIPBOARD,
+                    label: "Clipboard History…".to_string(),
                     enabled: true,
                 },
                 TrayMenuEntry::Item {

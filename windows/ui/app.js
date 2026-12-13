@@ -179,8 +179,10 @@
     indexStatus: { ready: true, indexing: false, total_items: 0, message: null },
     capturedContext: null,
     pinnedSnippets: [],
+    clipboardEnabled: false,
     clipboardItems: [],
     clipboardMigrationPending: false,
+    explicitMode: null,
     inlinePreview: { type: "hidden" },
     inlinePdfContinuousReady: false,
     currentPlaceholderPath: "",
@@ -1400,13 +1402,51 @@
     }
   }
 
+  function exitExplicitClipboardMode() {
+    if (state.explicitMode !== "clipboard") return;
+    state.explicitMode = null;
+    state.panelMode = "search";
+    if (dom.searchInput) {
+      dom.searchInput.value = "";
+    }
+    renderScopeChips();
+    emitQueryChanged({ force: true });
+    if (dom.searchInput) {
+      dom.searchInput.focus();
+    }
+  }
+
   function renderScopeChips() {
     dom.scopeChips.textContent = "";
-    if (!Array.isArray(state.scopeStack) || state.scopeStack.length === 0) {
+    const isExplicitClipboard = state.explicitMode === "clipboard";
+    const hasScopes = Array.isArray(state.scopeStack) && state.scopeStack.length > 0;
+    if (!isExplicitClipboard && !hasScopes) {
       dom.scopeChips.hidden = true;
       return;
     }
     dom.scopeChips.hidden = false;
+
+    if (isExplicitClipboard) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "scope-chip scope-chip--mode";
+      btn.title = t("退出剪贴板历史视图", "Exit Clipboard History");
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "scope-chip-name";
+      nameSpan.textContent = t("剪贴板", "Clipboard");
+      btn.appendChild(nameSpan);
+
+      const closeSpan = document.createElement("span");
+      closeSpan.className = "scope-chip-close";
+      closeSpan.textContent = "×";
+      btn.appendChild(closeSpan);
+
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => exitExplicitClipboardMode());
+      dom.scopeChips.appendChild(btn);
+      return;
+    }
 
     state.scopeStack.forEach((crumb, idx) => {
       if (idx > 0) {
@@ -1460,9 +1500,12 @@
       dom.hotkeyConflictBadge.title = "";
     }
 
-    dom.searchInput.placeholder = state.scopeStack.length > 0
-      ? t("在当前目录内搜索…", "Search inside folder…")
-      : t("搜索文件、应用、命令、img 搜图或计算式…", "Search files, apps, img <keywords>, or math…");
+    dom.searchInput.placeholder =
+      state.panelMode === "clipboard"
+        ? t("搜索剪贴板历史…", "Search clipboard history…")
+        : state.scopeStack.length > 0
+          ? t("在当前目录内搜索…", "Search inside folder…")
+          : t("搜索文件、应用、命令、img 搜图或计算式…", "Search files, apps, img <keywords>, or math…");
 
     const hasInput = dom.searchInput.value.length > 0;
     dom.clearQueryBtn.hidden = !hasInput;
@@ -1787,6 +1830,7 @@
     const visible =
       emptyQuery &&
       state.results.length === 0 &&
+      state.panelMode !== "clipboard" &&
       !isOnboardingVisible() &&
       !isLocalQuickSwitchMode() &&
       !isAiStreamOpen() &&
@@ -2264,7 +2308,43 @@
       const hasQuery = dom.searchInput.value.trim().length > 0 || state.scopeStack.length > 0;
       const existingAction = dom.emptyState.querySelector(".empty-state-action");
       if (existingAction) existingAction.remove();
-      if (hasQuery) {
+      if (state.panelMode === "clipboard") {
+        dom.emptyState.hidden = false;
+        if (!state.clipboardEnabled) {
+          dom.emptyStateTitle.textContent = t("剪贴板历史尚未开启", "Clipboard history is turned off");
+          dom.emptyStateHint.textContent = t(
+            "开启后仅在本机私密目录保存复制的文本、图片与文件（密码框内容自动屏蔽）。",
+            "Turn on to store copied text, images, and files locally (password fields are automatically excluded)."
+          );
+          const enableBtn = document.createElement("button");
+          enableBtn.type = "button";
+          enableBtn.className = "panel-btn panel-btn--primary empty-state-action";
+          enableBtn.textContent = t("开启剪贴板历史", "Enable Clipboard History");
+          enableBtn.addEventListener("click", () => {
+            postToHost({ type: "clipboard_action", action: "enable", id: null });
+          });
+          dom.emptyState.appendChild(enableBtn);
+        } else {
+          const rawTrim = dom.searchInput.value.trim();
+          const hasClipboardFilter =
+            state.explicitMode === "clipboard"
+              ? rawTrim.length > 0
+              : /^(?:cb|clip|剪贴板)\s+\S/i.test(rawTrim);
+          if (hasClipboardFilter) {
+            dom.emptyStateTitle.textContent = t("未找到匹配的剪贴板记录", "No matching clipboard entries");
+            dom.emptyStateHint.textContent = t(
+              "请尝试缩短关键词，或按 Esc 清空搜索词查看全部记录。",
+              "Try a shorter keyword, or press Esc to view all entries."
+            );
+          } else {
+            dom.emptyStateTitle.textContent = t("暂无剪贴板记录", "No clipboard history yet");
+            dom.emptyStateHint.textContent = t(
+              "复制的文本、图片或文件会自动出现在这里。",
+              "Text, images, or files you copy will appear here."
+            );
+          }
+        }
+      } else if (hasQuery) {
         dom.emptyState.hidden = false;
         const diag = state.searchDiagnostic;
         if (diag && diag.title) {
@@ -3821,6 +3901,9 @@
     state.indexStatus = msg.index_status || state.indexStatus;
     state.capturedContext = msg.captured_context || null;
     state.pinnedSnippets = Array.isArray(msg.pinned_snippets) ? msg.pinned_snippets : [];
+    if (typeof msg.clipboard_enabled === "boolean") {
+      state.clipboardEnabled = msg.clipboard_enabled;
+    }
     state.clipboardMigrationPending = Boolean(msg.clipboard_migration_pending);
     if (typeof msg.show_onboarding === "boolean") {
       state.showOnboarding =
@@ -3844,28 +3927,33 @@
     dom.searchInput.value = q;
     lastSentQuery = q;
     state.navigatedSelection = false;
-    if (q.length > 0) {
-      dom.searchInput.focus();
-      if (typeof dom.searchInput.setSelectionRange === "function") {
-        dom.searchInput.setSelectionRange(q.length, q.length);
-      }
+    dom.searchInput.focus();
+    if (q.length > 0 && typeof dom.searchInput.setSelectionRange === "function") {
+      dom.searchInput.setSelectionRange(q.length, q.length);
     }
   }
 
   function applyAcceptedQueryPayload(msg, forceSync) {
     const prevQuery = state.query;
     const prevScopeStack = state.scopeStack;
+    const prevExplicitMode = state.explicitMode;
     const q = String(msg.query || "");
     const nextScopeStack = Array.isArray(msg.scope_stack) ? msg.scope_stack : [];
     const nextResults = Array.isArray(msg.results) ? msg.results : [];
+    const nextExplicitMode =
+      typeof msg.explicit_mode === "string" && msg.explicit_mode ? msg.explicit_mode : null;
     const msgQueryGen = typeof msg.query_gen === "number" ? msg.query_gen : 0;
     const msgResultsGen = typeof msg.results_gen === "number" ? msg.results_gen : 0;
     const sameActiveQuery =
-      !forceSync && q === prevQuery && scopeStackMatches(prevScopeStack, nextScopeStack);
+      !forceSync &&
+      q === prevQuery &&
+      nextExplicitMode === prevExplicitMode &&
+      scopeStackMatches(prevScopeStack, nextScopeStack);
 
     state.query = q;
     state.scopeStack = nextScopeStack;
     state.results = nextResults;
+    state.explicitMode = nextExplicitMode;
     state.panelMode = msg.panel_mode || "search";
     state.clipboardItems = Array.isArray(msg.clipboard_items) ? msg.clipboard_items : [];
     state.showOnboarding = Boolean(msg.show_onboarding);
@@ -4145,7 +4233,7 @@
       type: "query_changed",
       query,
       scope_stack: state.scopeStack,
-      mode: null,
+      mode: state.explicitMode || null,
       query_gen: clientQueryGen,
     });
   }
@@ -5478,6 +5566,8 @@
       e.preventDefault();
       if (state.results.length > 0) {
         postActivateRow(state.selectedIndex, Boolean(e.ctrlKey));
+      } else if (state.panelMode === "clipboard" && !state.clipboardEnabled) {
+        postToHost({ type: "clipboard_action", action: "enable", id: null });
       }
       return;
     }

@@ -997,3 +997,83 @@ test("settings.js focuses #hotkey-record-btn on #general-hotkey and focus_settin
   assert.match(settingsSrc, /case "focus_settings_target":/);
   assert.match(settingsSrc, /dom\.hotkeyRecordBtn\.focus\(\)/);
 });
+
+test("dedicated clipboard hotkey mode renders mode chip, one-click enable CTA, filter propagation, and chip exit", () => {
+  const { app, postedMessages, typeText, sendHost } = bootApp();
+
+  // 1. Host wakes in explicit clipboard mode while clipboard history is disabled.
+  sendHost({
+    type: "state_update",
+    query: "",
+    scope_stack: [],
+    results: [],
+    selected_index: 0,
+    panel_mode: "clipboard",
+    explicit_mode: "clipboard",
+    clipboard_enabled: false,
+    clipboard_items: [],
+    overlay: { type: "none" },
+    file_dialog_banner: null,
+    quick_switch_folders: [],
+    hotkey_status: { active: true, shortcut: "Alt+Space", conflict: null },
+    default_file_action: "open",
+    dark_mode: false,
+    locale: "zh-CN",
+    index_status: { ready: true, indexing: false, total_items: 10, message: null },
+    force_query_sync: true,
+  });
+
+  assert.equal(app.dom.searchInput.value, "");
+  assert.equal(app.dom.searchInput.placeholder, "搜索剪贴板历史…");
+  assert.equal(app.dom.scopeChips.hidden, false);
+  const modeChip = app.dom.scopeChips.querySelector(".scope-chip");
+  assert.ok(modeChip);
+  assert.ok(modeChip.textContent.includes("剪贴板"));
+
+  assert.equal(app.dom.emptyState.hidden, false);
+  assert.equal(app.dom.emptyStateTitle.textContent, "剪贴板历史尚未开启");
+  const enableBtn = app.dom.emptyState.querySelector(".empty-state-action");
+  assert.ok(enableBtn);
+  enableBtn.click();
+  assert.deepEqual(postedMessages.at(-1), {
+    type: "clipboard_action",
+    action: "enable",
+    id: null,
+  });
+
+  // 2. Once enabled, typing filters directly with mode: "clipboard" (no "cb " prefix required).
+  sendHost({
+    type: "state_update",
+    query: "",
+    scope_stack: [],
+    results: [],
+    selected_index: 0,
+    panel_mode: "clipboard",
+    explicit_mode: "clipboard",
+    clipboard_enabled: true,
+    clipboard_items: [],
+    overlay: { type: "none" },
+    file_dialog_banner: null,
+    quick_switch_folders: [],
+    hotkey_status: { active: true, shortcut: "Alt+Space", conflict: null },
+    default_file_action: "open",
+    dark_mode: false,
+    locale: "zh-CN",
+    index_status: { ready: true, indexing: false, total_items: 10, message: null },
+    force_query_sync: false,
+  });
+  assert.equal(app.dom.emptyStateTitle.textContent, "暂无剪贴板记录");
+
+  typeText("invoice");
+  assert.equal(postedMessages.at(-1).type, "query_changed");
+  assert.equal(postedMessages.at(-1).query, "invoice");
+  assert.equal(postedMessages.at(-1).mode, "clipboard");
+
+  // 3. Clicking the mode chip exits explicit clipboard mode back to normal search.
+  const activeChip = app.dom.scopeChips.querySelector(".scope-chip");
+  assert.ok(activeChip);
+  activeChip.click();
+  assert.equal(postedMessages.at(-1).type, "query_changed");
+  assert.equal(postedMessages.at(-1).query, "");
+  assert.equal(postedMessages.at(-1).mode, null);
+});

@@ -202,6 +202,22 @@
                 <div class="hairline"></div>
                 <div class="row-between">
                   <div>
+                    <div class="row-label" data-i18n-zh="剪贴板历史快捷键" data-i18n-en="Clipboard History Shortcut">剪贴板历史快捷键</div>
+                    <div class="row-sub" data-i18n-zh="直接唤起专属剪贴板视图；再次按下或空框按 Esc 关闭。" data-i18n-en="Directly opens the Clipboard History view; press again or Esc to dismiss.">直接唤起专属剪贴板视图；再次按下或空框按 Esc 关闭。</div>
+                  </div>
+                  <div class="hotkey-row">
+                    <div id="clipboard-hotkey-keycaps" class="keycaps" tabindex="0"></div>
+                    <div class="hotkey-actions">
+                      <button id="clipboard-hotkey-record-btn" class="btn btn-secondary" type="button" data-i18n-zh="录制…" data-i18n-en="Record…">录制…</button>
+                      <button id="clipboard-hotkey-reset-btn" class="btn btn-secondary" type="button" data-i18n-zh="恢复 Alt+V" data-i18n-en="Reset Alt+V">恢复 Alt+V</button>
+                      <button id="clipboard-hotkey-clear-btn" class="btn btn-secondary" type="button" data-i18n-zh="清除" data-i18n-en="Clear">清除</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="clipboard-hotkey-conflict-banner" class="alert-banner alert-warn" hidden></div>
+                <div class="hairline"></div>
+                <div class="row-between">
+                  <div>
                     <div class="row-label" data-i18n-zh="保留条数上限" data-i18n-en="Retention Limit">保留条数上限</div>
                     <div class="row-sub" data-i18n-zh="置顶项目不会被自动淘汰；范围 20 – 1000 条。" data-i18n-en="Pinned entries are never evicted; valid range 20 – 1000.">置顶项目不会被自动淘汰；范围 20 – 1000 条。</div>
                   </div>
@@ -1113,6 +1129,7 @@
               </div>
               <div class="well ref-grid">
                 <div class="ref-row"><kbd id="cheat-global-hotkey">Alt+Space</kbd><span data-i18n-zh="全局呼出 / 隐藏 Lumen" data-i18n-en="Toggle Lumen Panel">全局呼出 / 隐藏 Lumen</span></div>
+                <div id="cheat-clipboard-hotkey-row" class="ref-row"><kbd id="cheat-clipboard-hotkey">Alt+V</kbd><span data-i18n-zh="全局呼出 / 隐藏剪贴板历史" data-i18n-en="Toggle Clipboard History">全局呼出 / 隐藏剪贴板历史</span></div>
                 <div class="ref-row"><kbd>Ctrl+,</kbd><span data-i18n-zh="打开偏好设置" data-i18n-en="Open Settings">打开偏好设置</span></div>
                 <div class="ref-row"><kbd>Tab</kbd><span data-i18n-zh="进入选中文件夹范围搜索" data-i18n-en="Scope search into folder">进入选中文件夹范围搜索</span></div>
                 <div class="ref-row"><kbd>Ctrl+Y</kbd><span data-i18n-zh="开关右侧内嵌预览" data-i18n-en="Toggle inline preview">开关右侧内嵌预览</span></div>

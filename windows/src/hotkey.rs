@@ -33,10 +33,25 @@ impl Default for HotKeyConfig {
 }
 
 impl HotKeyConfig {
+    /// Default global shortcut (`Alt+V`) for opening the Clipboard History view directly.
+    pub const fn default_clipboard() -> Self {
+        Self {
+            modifiers: MOD_ALT,
+            vk: b'V' as u32,
+        }
+    }
+
     /// Returns `true` when this shortcut is a standalone bare Windows key (`Win` / `RWin`),
     /// which requires a low-level `WH_KEYBOARD_LL` tap hook rather than Win32 `RegisterHotKey`.
     pub fn is_standalone_win_key(&self) -> bool {
         (self.modifiers & 0x000F) == 0 && matches!(self.vk, VK_LWIN | VK_RWIN)
+    }
+
+    /// Returns `true` when this shortcut is valid for secondary global registration via
+    /// standard Win32 `RegisterHotKey` (modifier combinations or F-keys; standalone `Win`/`RWin`
+    /// is reserved for the primary launcher wake shortcut).
+    pub fn is_valid_secondary(&self) -> bool {
+        self.is_valid() && !self.is_standalone_win_key()
     }
 
     /// Returns `true` when this shortcut is valid for global registration on Windows.
@@ -985,6 +1000,17 @@ mod tests {
         assert!(!view.active);
         assert_eq!(view.shortcut, "Alt+Space");
         assert_eq!(view.conflict.as_deref(), Some("In use"));
+    }
+
+    #[test]
+    fn default_clipboard_hotkey_is_alt_v_and_secondary_validation_rejects_bare_win() {
+        let clip = HotKeyConfig::default_clipboard();
+        assert_eq!(clip.format_shortcut(), "Alt+V");
+        assert!(clip.is_valid());
+        assert!(clip.is_valid_secondary());
+        assert!(HotKeyConfig::parse("F8").unwrap().is_valid_secondary());
+        assert!(!HotKeyConfig::parse("Win").unwrap().is_valid_secondary());
+        assert!(!HotKeyConfig::parse("RWin").unwrap().is_valid_secondary());
     }
 
     #[cfg(windows)]

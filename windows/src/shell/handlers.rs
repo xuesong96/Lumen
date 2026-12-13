@@ -826,6 +826,7 @@ impl HostCore {
         self.recent_files_pending_in_show = false;
         if self.settings.show_recent_files
             && self.active_dialog.is_none()
+            && !self.is_clipboard_panel_mode()
             && self.query.trim().is_empty()
             && self.scope_stack.is_empty()
         {
@@ -1335,6 +1336,19 @@ impl HostCore {
         id: Option<String>,
     ) -> Vec<HostEffect> {
         match action.trim() {
+            "enable" => {
+                let limit = self.settings.clipboard_limit;
+                self.settings_mut().set_clipboard_config(true, limit);
+                let mut effects = self.persist_settings();
+                self.refresh_results();
+                effects.push(self.state_update_effect());
+                effects.push(HostEffect::ResizePanel);
+                effects.push(self.settings_snapshot_effect());
+                effects.push(toast_info(
+                    self.t("已开启剪贴板历史", "Enabled clipboard history"),
+                ));
+                effects
+            }
             "paste" => {
                 let Some(target_id) = id else {
                     return vec![toast_error(
