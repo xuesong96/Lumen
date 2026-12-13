@@ -4899,11 +4899,15 @@ fn clipboard_hotkey_mode_switching_and_one_click_enable_flow() {
     let mut core = make_host_core(&root);
     let _ = core
         .clipboard
-        .record_text_with_source("invoice-2026-q4", 1_700_000_100, Some("Notepad"))
+        .record_text_with_source(
+            "invoice-2026-q4",
+            1_700_000_100,
+            Some("Notepad".to_string()),
+        )
         .unwrap();
     let _ = core
         .clipboard
-        .record_text_with_source("other-note", 1_700_000_200, Some("Code"))
+        .record_text_with_source("other-note", 1_700_000_200, Some("Code".to_string()))
         .unwrap();
 
     // 1. Default clipboard hotkey is Alt+V and exposed in SettingsSnapshot.
@@ -4987,6 +4991,7 @@ fn clipboard_hotkey_mode_switching_and_one_click_enable_flow() {
 
     let fake_dialog = DialogContext {
         hwnd: 0x1234,
+        process_id: 42,
         app_name: "Notepad".to_string(),
         kind: DialogKind::Save,
     };

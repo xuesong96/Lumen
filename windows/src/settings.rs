@@ -1759,7 +1759,7 @@ mod tests {
             Some(HotKeyConfig::default_clipboard())
         );
         let disabled_cb_path = dir.join("disabled-cb-hotkey.json");
-        let mut disabled_cb = WinSettings {
+        let disabled_cb = WinSettings {
             clipboard_hotkey: None,
             ..WinSettings::default()
         };
