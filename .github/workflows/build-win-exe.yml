@@ -43,18 +43,67 @@ jobs:
         shell: pwsh
         run: cargo build --manifest-path windows/Cargo.toml --locked --release
 
-      - name: Stage release output
+      - name: Ensure Inno Setup 6.5+ (with official CJK languages)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "windows/target/release/lumen-win.exe" "dist/lumen-win.exe"
-          Get-FileHash "dist/lumen-win.exe" -Algorithm SHA256 | Out-File "dist/SHA256SUMS.txt" -Encoding utf8
+          $ErrorActionPreference = 'Stop'
+          function Find-Iscc {
+            $candidates = @(
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              'C:\Program Files\Inno Setup 6\ISCC.exe',
+              (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+            )
+            $real = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            if ($real) { return $real }
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+          function Test-IsccBuiltinLanguages([string]$IsccPath) {
+            if ([string]::IsNullOrWhiteSpace($IsccPath)) { return $false }
+            $langDir = Join-Path (Split-Path -Parent $IsccPath) 'Languages'
+            foreach ($isl in @('Japanese.isl', 'Korean.isl', 'French.isl', 'German.isl', 'Spanish.isl')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $langDir $isl) -PathType Leaf)) {
+                return $false
+              }
+            }
+            return $true
+          }
+          $found = Find-Iscc
+          if (-not (Test-IsccBuiltinLanguages $found)) {
+            Write-Host 'Installing/upgrading Inno Setup 6 via Chocolatey...'
+            choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $found = Find-Iscc
+            if (-not (Test-IsccBuiltinLanguages $found)) {
+              throw "Inno Setup at '$found' is missing required official language files."
+            }
+          }
+          Write-Host "Using Inno Setup compiler: $found"
 
-      - name: Upload lumen-win.exe artifact
+      - name: Package Windows installer (setup.exe) and portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-win-installer.ps1 -Version 0.12.0 -SkipBuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -LiteralPath windows/dist | Format-Table Name, Length
+
+      - name: Upload Windows installer artifact (setup.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: lumen-win-release-x64
+          name: lumen-win-setup-x64
           path: |
-            dist/lumen-win.exe
-            dist/SHA256SUMS.txt
+            windows/dist/Lumen-0.12.0-win64-setup.exe
+            windows/dist/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Upload Windows portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-win-portable-x64
+          path: |
+            windows/dist/Lumen-0.12.0-win64-portable.zip
+            windows/target/release/lumen-win.exe
+            windows/dist/SHA256SUMS.txt
           retention-days: 30
